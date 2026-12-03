@@ -1,5 +1,5 @@
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from uuid import uuid4
 from datetime import datetime
@@ -15,7 +15,7 @@ A RESTful API exposing four core order operations:
 - **Create Order** — POST /orders
 - **Query Order** — GET /orders/{order_id}
 - **Update Order** — PATCH /orders/{order_id}
-- **Cancel Order** — DELETE /orders/{order_id}
+- **Cancel Order** — POST /cancelOrder/
 
 > POC built to demonstrate API-first microservice design patterns.
     """,
@@ -61,6 +61,20 @@ class UpdateOrderRequest(BaseModel):
                 "status": "CONFIRMED"
             }
         }
+class CancelOrderRequest(BaseModel):
+
+    order_id: str = Field(..., min_length=1, max_length=64, description="The ID of the order to cancel")
+    cancel_reason: str = Field(..., min_length=1, max_length=100, description="Why the order is being cancelled; used for reporting and support")
+    cancellation_date: Optional[datetime] = Field(None, description="When the cancellation should take effect (ISO 8601 UTC). Defaults to now.")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "order_id": "ORD-1A2B3C4D",
+                "cancel_reason": "Customer changed mind",
+                "cancellation_date": "2026-12-03T14:05:00Z"
+            }
+        }
 
 class OrderResponse(BaseModel):
     order_id: str
@@ -70,6 +84,8 @@ class OrderResponse(BaseModel):
     total_amount: float
     created_at: str
     updated_at: str
+    cancel_reason: Optional[str] = None
+    cancellation_date: Optional[str] = None
 
 # --- In-memory store (replace with DB in production) ---
 orders_db: dict = {}
@@ -116,6 +132,7 @@ def get_order(order_id: str):
 
 
 @app.patch("/orders/{order_id}", response_model=OrderResponse, tags=["Orders"])
+
 def update_order(order_id: str, request: UpdateOrderRequest):
     """
     **Update an existing order.**
@@ -128,7 +145,8 @@ def update_order(order_id: str, request: UpdateOrderRequest):
         raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
     if order["status"] == OrderStatus.CANCELLED:
         raise HTTPException(status_code=400, detail="Cannot update a cancelled order")
-
+    if request.status == OrderStatus.CANCELLED:
+        raise HTTPException(status_code=400, detail="Use POST /cancelOrder to cancel an order")
     if request.status:
         order["status"] = request.status
     if request.items:
@@ -140,23 +158,29 @@ def update_order(order_id: str, request: UpdateOrderRequest):
     return order
 
 
-@app.delete("/orders/{order_id}", response_model=OrderResponse, tags=["Orders"])
-def cancel_order(order_id: str):
+@app.post("/cancelOrder", response_model=OrderResponse, tags=["Orders"])
+def cancel_order(request: CancelOrderRequest):
     """
-    **Cancel an order.**
+    **Cancel an existing order.**
 
-    Sets order status to CANCELLED. Returns the updated order.
-    Already cancelled orders return a 400 error.
+    Cancels an order that has been previously submitted, provided it has not
+    progressed past the point of no return (PROCESSING).
     """
-    order = orders_db.get(order_id)
+    order = orders_db.get(request.order_id)
     if not order:
-        raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
+        raise HTTPException(status_code=404, detail=f"Order {request.order_id} not found")
     if order["status"] == OrderStatus.CANCELLED:
-        raise HTTPException(status_code=400, detail="Order is already cancelled")
+        raise HTTPException(status_code=409, detail="Order is already cancelled")
+    if order["status"] == OrderStatus.PROCESSING:
+        raise HTTPException(status_code=409, detail="Order is past the point of no return")
 
+    now = datetime.utcnow().isoformat()
     order["status"] = OrderStatus.CANCELLED
-    order["updated_at"] = datetime.utcnow().isoformat()
-    orders_db[order_id] = order
+    order["cancel_reason"] = request.cancel_reason
+    order["cancellation_date"] = (request.cancellation_date.isoformat()
+                                  if request.cancellation_date else now)
+    order["updated_at"] = now
+    orders_db[request.order_id] = order
     return order
 
 
