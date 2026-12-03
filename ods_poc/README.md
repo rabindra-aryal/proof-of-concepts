@@ -9,9 +9,9 @@ python -m venv .venv
 .venv\Scripts\activate          (Windows)   or   source .venv/bin/activate   (Mac/Linux)
 pip install -r requirements.txt
 python -m pytest -q             # 6 tests should pass
-uvicorn ods_poc.api:app --port 8000
+uvicorn ods_poc.api:app --port 8001
 ```
-Open http://localhost:8000 (the demo page) and http://localhost:8000/docs (API docs).
+Open http://localhost:8001 (the demo page) and http://localhost:8001/docs (API docs).
 Needs Python 3.9+; the databases are local SQLite files created in `./data`.
 
 ## Five-minute demo script
