@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODS + CDC Proof of Concept</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mut:#667085;--line:#e3e6ec;--acc:#1f5eff;--ok:#12805c;--warn:#b54708;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1a1e26;--ink:#e8ebf1;--mut:#98a2b3;--line:#2a303b;--acc:#6b95ff;--ok:#3ccf91;--warn:#f5a623;--bad:#ff7066}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+header{padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{margin:0;font-size:18px}header p{margin:2px 0 0;color:var(--mut)}
+main{padding:16px 24px;max-width:1500px;margin:auto}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+button{font:inherit;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--acc)}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+.grp{color:var(--mut);font-size:12px;margin-left:6px}
+.msg{margin:0 0 12px;padding:8px 12px;border-left:3px solid var(--acc);background:var(--card);border-radius:4px;min-height:20px}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto}
+.card h2{margin:0 0 2px;font-size:14px}.sub{color:var(--mut);font-size:12px;margin-bottom:8px}
+table{border-collapse:collapse;width:100%;font-size:12.5px;margin-bottom:10px}
+th,td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--mut);font-weight:600}
+.del{opacity:.45;text-decoration:line-through}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;border:1px solid var(--line)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.flow{display:flex;gap:6px;align-items:center;color:var(--mut);font-size:12px;margin:0 0 12px;flex-wrap:wrap}
+.flow b{color:var(--ink)}pre{margin:0;font-size:12px;overflow:auto;max-height:260px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}@media(max-width:1000px){.row2{grid-template-columns:1fr}}
+</style></head><body>
+<header><h1>Operational Data Store with Change Data Capture</h1>
+<p>Source ERP &rarr; captured changes (LSN) &rarr; CDC consumer &rarr; canonical ODS &rarr; API egress</p></header>
+<main>
+<div class="flow"><b>1</b> Snapshot (batch) <span>&rarr;</span> <b>2</b> Change in source <span>&rarr;</span> <b>3</b> Run CDC sync <span>&rarr;</span> <b>4</b> Reconcile <span>&rarr;</span> <b>5</b> Read via API</div>
+<div class="bar">
+<button onclick="act('reset')">Reset</button>
+<button class="p" onclick="act('snapshot')">1. Initial snapshot</button>
+<span class="grp">Source changes:</span>
+<button onclick="chg('new_order')">New order</button>
+<button onclick="chg('ship_order')">Ship order</button>
+<button onclick="chg('cancel_order')">Cancel order</button>
+<button onclick="chg('update_email')">Messy email update</button>
+<button onclick="chg('delete_line')">Delete a line</button>
+<button onclick="chg('bad_customer')">Bad record</button>
+<button class="p" onclick="act('sync')">3. Run CDC sync</button>
+<button onclick="act('replay')">Replay all changes</button>
+</div>
+<p class="msg" id="msg">Press Reset, then Initial snapshot.</p>
+<div class="cols">
+<div class="card"><h2>Source system (ERP)</h2><div class="sub">Source of record. Changes are captured with an LSN.</div><div id="src"></div></div>
+<div class="card"><h2>Change log (CDC)</h2><div class="sub" id="lagline"></div><div id="log"></div></div>
+<div class="card"><h2>Operational data store</h2><div class="sub">Canonical, current-state, soft deletes, last applied LSN per row.</div><div id="ods"></div></div>
+</div>
+<div class="row2">
+<div class="card"><h2>Reconciliation</h2><div class="sub">Counts and value totals, source vs ODS</div><div id="rec"></div><h2>Dead letters</h2><div class="sub">Invalid changes parked without blocking the stream</div><div id="dlq"></div></div>
+<div class="card"><h2>API egress</h2><div class="sub">GET /api/orders/{id} <input id="oid" value="1001" size="5" style="font:inherit"> <button onclick="getOrder()">Fetch</button></div><pre id="api">Click Fetch.</pre></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function tbl(rows,cols,cls){if(!rows.length)return '<div class="sub">(empty)</div>';
+ return '<table><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr>'+rows.map(r=>'<tr class="'+(cls&&cls(r)||'')+'">'+cols.map(c=>'<td>'+(r[c]??'')+'</td>').join('')+'</tr>').join('')+'</table>';}
+async function call(path,method='POST'){const r=await fetch(path,{method});return r.json();}
+async function act(a){const r=await call('/api/demo/'+a);
+ $('msg').textContent=a==='sync'||a==='replay'?`Read ${r.read} changes, applied ${r.applied}, dead-lettered ${r.dead_lettered}. Offset now ${r.to_lsn}.`
+  :a==='snapshot'?`Snapshot copied ${r.rows} rows at LSN ${r.snapshot_lsn} (${r.dead_lettered} dead-lettered). CDC continues from there.`:r.message;load();}
+async function chg(n){const r=await call('/api/demo/change/'+n);$('msg').textContent=r.message+'  Now run the CDC sync.';load();}
+async function getOrder(){const r=await fetch('/api/orders/'+$('oid').value);$('api').textContent=JSON.stringify(await r.json(),null,2);}
+async function load(){const s=await call('/api/demo/state','GET');
+ $('src').innerHTML='<b>Customers</b>'+tbl(s.source.customers,['customer_id','name','email','status'])+'<b>Orders</b>'+tbl(s.source.orders,['order_id','customer_id','status','total','currency'])+'<b>Lines</b>'+tbl(s.source.lines,['line_id','order_id','sku','qty','unit_price']);
+ $('log').innerHTML=tbl(s.changelog,['lsn','table_name','op','pk']);
+ $('lagline').innerHTML='Source LSN '+s.source_max_lsn+' | ODS offset '+s.ods_offset+' | lag <span class="pill '+(s.lag?'warn':'ok')+'">'+s.lag+' changes</span>';
+ const d=r=>r.is_deleted?'del':'';
+ $('ods').innerHTML='<b>Customers</b>'+tbl(s.ods.customers,['customer_id','name','email','status','src_lsn'],d)+'<b>Orders</b>'+tbl(s.ods.orders,['order_id','customer_id','status','total','currency','src_lsn'],d)+'<b>Lines</b>'+tbl(s.ods.lines,['line_id','order_id','sku','qty','unit_price','src_lsn'],d);
+ $('rec').innerHTML=tbl(s.reconcile.map(r=>({table:r.table,source:r.source_count+' / '+r.source_value,ods:r.ods_count+' / '+r.ods_value,result:r.match?'<span class="ok">match</span>':'<span class="warn">differs'+(r.dead_letters?' ('+r.dead_letters+' dead-lettered)':' (pending sync)')+'</span>'})),['table','source','ods','result']);
+ $('dlq').innerHTML=tbl(s.dead_letters,['lsn','table_name','pk','reason']);}
+load();
+</script></body></html>
