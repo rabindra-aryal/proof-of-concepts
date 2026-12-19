@@ -87,7 +87,7 @@ curl -X PATCH http://localhost:8000/orders/{order_id} \
 
 ### Cancel Order
 ```bash
-curl -X DELETE http://localhost:8000/orders/{order_id}
+curl -X DELETE http://localhost:8000/cancelOrders
 ```
 
 ---
