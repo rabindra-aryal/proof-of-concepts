@@ -96,7 +96,7 @@ def calculate_total(items: List[OrderItem]) -> float:
 
 # --- Routes ---
 
-@app.post("/orders", response_model=OrderResponse, status_code=201, tags=["Orders"])
+@app.post("/orders", response_model=OrderResponse, status_code=200, tags=["Orders"])
 def create_order(request: CreateOrderRequest):
     """
     **Create a new order.**
