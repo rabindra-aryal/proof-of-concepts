@@ -52,10 +52,11 @@ http://localhost:8000/docs
 | Create Order  | POST   | /orders                |
 | Query Order   | GET    | /orders/{order_id}     |
 | Update Order  | PATCH  | /orders/{order_id}     |
-| Cancel Order  | DELETE | /orders/{order_id}     |
+| Cancel Order  | POST   | /cancelOorders     |
 | List Orders   | GET    | /orders                |
 | Health Check  | GET    | /health                |
 
+Cancel is a POST operation rather than DELETE: a cancelled order stays on record with its reason and date, following the TM Forum cancelProductOrder pattern.
 ---
 
 ## Test with curl
